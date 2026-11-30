@@ -7,6 +7,7 @@ interface ActionStep { type: "move" | "add-property" | "add-tag"; value: string;
 interface ReviewAction { id: string; label: string; type: ActionType; value: string; icon: string; colorText: string; colorBackground: string; shortcut: string; propertyName?: string; insertAt?: "start" | "end" | "after-text"; anchorText?: string; targetPath?: string; lineFormat?: string; taskDestination?: TaskDestination; steps: ActionStep[]; }
 interface FilterRule { field: FilterField; operator: FilterOperator; value: string; propertyName?: string; }
 interface FilterGroup { name: string; match: "all" | "any"; rules: FilterRule[]; }
+type PersistedSettings = Record<string, unknown>;
 interface ReviewSettings {
   dailyLimit: number;
   filterGroups: FilterGroup[];
@@ -97,16 +98,21 @@ const DEFAULT_SETTINGS: ReviewSettings = {
   migratedTaskActions: false,
 };
 
-function actionFrom(value: any, index: number): ReviewAction {
-  const oldType = value?.type;
-  const type: ActionType = oldType === "tag" ? "add-tag" : oldType === "property" ? "add-property" : ["delete", "move", "add-property", "add-tag", "skip", "open", "append-today", "template", "daily-note", "note", "task"].includes(oldType) ? oldType : "move";
+function asRecord(value: unknown): PersistedSettings {
+  return value !== null && typeof value === "object" ? value as PersistedSettings : {};
+}
+
+function actionFrom(value: unknown, index: number): ReviewAction {
+  const source = asRecord(value);
+  const oldType = source.type;
+  const type: ActionType = oldType === "tag" ? "add-tag" : oldType === "property" ? "add-property" : ["delete", "move", "add-property", "add-tag", "skip", "open", "append-today", "template", "daily-note", "note", "task"].includes(String(oldType)) ? oldType as ActionType : "move";
   return {
-    id: String(value?.id ?? `action-${index + 1}`), label: String(value?.label ?? "Action"), type,
-    value: String(value?.value ?? ""), icon: String(value?.icon ?? "check"), colorText: String(value?.colorText || "#000000"), colorBackground: String(value?.colorBackground || value?.color || "#ffffff"),
-    shortcut: String(value?.shortcut ?? ""), propertyName: String(value?.propertyName ?? ""), insertAt: value?.insertAt ?? "end", anchorText: String(value?.anchorText ?? ""),
-    steps: Array.isArray(value?.steps) ? value.steps : [],
-    targetPath: String(value?.targetPath ?? ""), lineFormat: String(value?.lineFormat ?? ""),
-    taskDestination: ["daily", "note", "self"].includes(value?.taskDestination) ? value.taskDestination : "daily",
+    id: String(source.id ?? `action-${index + 1}`), label: String(source.label ?? "Action"), type,
+    value: String(source.value ?? ""), icon: String(source.icon ?? "check"), colorText: String(source.colorText || "#000000"), colorBackground: String(source.colorBackground || source.color || "#ffffff"),
+    shortcut: String(source.shortcut ?? ""), propertyName: String(source.propertyName ?? ""), insertAt: source.insertAt === "start" || source.insertAt === "after-text" ? source.insertAt : "end", anchorText: String(source.anchorText ?? ""),
+    steps: Array.isArray(source.steps) ? source.steps.map(step => { const rawStep = asRecord(step); return { type: rawStep.type === "move" || rawStep.type === "add-property" || rawStep.type === "add-tag" ? rawStep.type : "add-tag", value: String(rawStep.value ?? ""), propertyName: String(rawStep.propertyName ?? "") }; }) : [],
+    targetPath: String(source.targetPath ?? ""), lineFormat: String(source.lineFormat ?? ""),
+    taskDestination: source.taskDestination === "note" || source.taskDestination === "self" ? source.taskDestination : "daily",
   };
 }
 
@@ -117,7 +123,7 @@ export default class DailyNoteReviewPlugin extends Plugin {
   t(english: string, french: string): string { return this.language().toLowerCase().startsWith("fr") ? french : english; }
 
   async onload() {
-    const saved = await this.loadData() ?? {};
+    const saved = asRecord(await this.loadData());
     const legacyTodayPattern = String(saved.todayNotePattern ?? "YYYY-MM-DD.md").replace(/\\/g, "/");
     const legacyFolderSeparator = legacyTodayPattern.lastIndexOf("/");
     const legacyTodayFolder = legacyFolderSeparator >= 0 ? legacyTodayPattern.slice(0, legacyFolderSeparator).replace(/^\/+|\/+$/g, "") : "";
@@ -126,14 +132,14 @@ export default class DailyNoteReviewPlugin extends Plugin {
       ...DEFAULT_SETTINGS,
       ...saved,
       actions: Array.isArray(saved.actions) ? saved.actions.map(actionFrom) : this.defaultActionsForLocale(),
-      filterGroups: Array.isArray(saved.filterGroups) ? saved.filterGroups.map((group: any, i: number) => ({ name: String(group.name ?? this.t(`Group ${i + 1}`, `Groupe ${i + 1}`)), match: group.match === "any" ? "any" : "all", rules: Array.isArray(group.rules) ? group.rules : [] })) : ("minAgeDays" in saved || "folders" in saved || "tags" in saved || "property" in saved ? this.migrateLegacyFilters(saved) : this.defaultFilterGroupsForLocale()),
-      reviewedToday: saved.reviewedToday ?? {},
-      snoozedUntil: saved.snoozedUntil ?? {},
-      coverMode: saved.coverMode ?? "property",
-      coverProperty: saved.coverProperty ?? "cover",
-      todayNoteFolder: saved.todayNoteFolder ?? legacyTodayFolder,
-      todayNoteFormat: saved.todayNoteFormat ?? legacyTodayFormat,
-      todayNotePattern: saved.todayNotePattern ?? "YYYY-MM-DD.md",
+      filterGroups: Array.isArray(saved.filterGroups) ? saved.filterGroups.map((value, i) => { const group = asRecord(value); return { name: String(group.name ?? this.t(`Group ${i + 1}`, `Groupe ${i + 1}`)), match: group.match === "any" ? "any" : "all", rules: Array.isArray(group.rules) ? group.rules as FilterRule[] : [] }; }) : ("minAgeDays" in saved || "folders" in saved || "tags" in saved || "property" in saved ? this.migrateLegacyFilters(saved) : this.defaultFilterGroupsForLocale()),
+      reviewedToday: asRecord(saved.reviewedToday) as Record<string, string>,
+      snoozedUntil: asRecord(saved.snoozedUntil) as Record<string, string>,
+      coverMode: saved.coverMode === "first-image" || saved.coverMode === "none" ? saved.coverMode : "property",
+      coverProperty: typeof saved.coverProperty === "string" ? saved.coverProperty : "cover",
+      todayNoteFolder: typeof saved.todayNoteFolder === "string" ? saved.todayNoteFolder : legacyTodayFolder,
+      todayNoteFormat: typeof saved.todayNoteFormat === "string" ? saved.todayNoteFormat : legacyTodayFormat,
+      todayNotePattern: typeof saved.todayNotePattern === "string" ? saved.todayNotePattern : "YYYY-MM-DD.md",
     };
     if (!this.language().toLowerCase().startsWith("fr")) {
       for (const action of this.settings.actions) {
@@ -173,7 +179,7 @@ export default class DailyNoteReviewPlugin extends Plugin {
     return [{ name: this.t("Older notes", "Notes anciennes"), match: "all", rules: [{ field: "created-days", operator: "at-least", value: "7" }] }];
   }
 
-  private migrateLegacyFilters(saved: any): FilterGroup[] {
+  private migrateLegacyFilters(saved: PersistedSettings): FilterGroup[] {
     const rules: FilterRule[] = [];
     const days = Math.max(0, Number(saved.minAgeDays ?? 7));
     rules.push({ field: "created-days", operator: "older-than", value: String(days) });
@@ -1056,9 +1062,19 @@ class ReviewModal extends Modal {
 class ReviewSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: DailyNoteReviewPlugin) { super(app, plugin); }
 
-  display() {
-    this.containerEl.empty();
-    const el = this.containerEl;
+  getSettingDefinitions() {
+    return [{
+      name: this.plugin.t("Daily Note Review", "Revue quotidienne"),
+      desc: this.plugin.t("Configure daily reviews, filters, tasks and action buttons.", "Configurez les revues quotidiennes, les filtres, les tâches et les boutons d’action."),
+      aliases: ["daily limit", "daily notes", "tasks", "filters", "actions", "notes par jour", "notes quotidiennes", "tâches", "filtres", "actions"],
+      render: (setting: Setting) => this.renderSettings(setting.controlEl),
+    }];
+  }
+
+  display() { this.renderSettings(this.containerEl); }
+
+  private renderSettings(el: HTMLElement) {
+    el.empty();
     const t = (en: string, fr: string) => this.plugin.t(en, fr);
     const suggestions = (values: string[]) => [...new Set(values.filter(Boolean))];
     const wireSuggestions = (input: HTMLInputElement, getOptions: () => string[]) => {
@@ -1100,11 +1116,11 @@ class ReviewSettingTab extends PluginSettingTab {
     };
     const save = () => this.plugin.saveSettings();
 
-    el.createEl("h2", { text: t("Daily Note Review", "Revue quotidienne") });
+    new Setting(el).setName(t("Daily Note Review", "Revue quotidienne")).setHeading();
     new Setting(el).setName(t("Notes per day", "Notes par jour")).setDesc(t("Maximum notes shown in one review session.", "Nombre maximal de notes dans une session de revue.")).addText(text => text.setValue(String(this.plugin.settings.dailyLimit)).onChange(async value => { this.plugin.settings.dailyLimit = Math.max(1, Number(value) || 1); await save(); }));
     new Setting(el).setName(t("Count matching notes", "Compter les notes correspondantes")).setDesc(t("Scans the vault and reports how many notes match.", "Analyse le coffre et indique combien de notes correspondent.")).addButton(button => button.setButtonText(t("Scan now", "Analyser maintenant")).onClick(() => { void this.plugin.showReviewCount(); }));
 
-    el.createEl("h3", { text: t("General settings", "Réglages généraux") });
+    new Setting(el).setName(t("General settings", "Réglages généraux")).setHeading();
     const syncLegacyTodayPattern = () => {
       const folder = this.plugin.settings.todayNoteFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
       const format = this.plugin.settings.todayNoteFormat.trim().replace(/\.md$/i, "") || "YYYY-MM-DD";
@@ -1124,7 +1140,7 @@ class ReviewSettingTab extends PluginSettingTab {
     addSettingInput(el, t("Daily note template", "Modèle de note quotidienne"), this.plugin.settings.dailyNoteTemplate, t("Template file (optional)", "Fichier modèle (facultatif)"), this.plugin.getVaultSuggestions("templates"), async value => { this.plugin.settings.dailyNoteTemplate = value; await save(); },
       t("Used when a missing daily note is created. Supports {{date}}, {{date:FORMAT}}, {{time}} and {{title}}.", "Utilisé quand une note quotidienne manquante est créée. Prend en charge {{date}}, {{date:FORMAT}}, {{time}} et {{title}}."));
 
-    el.createEl("h3", { text: t("Tasks", "Tâches") });
+    new Setting(el).setName(t("Tasks", "Tâches")).setHeading();
     new Setting(el).setName(t("Task format", "Format des tâches"))
       .setDesc(t("Tasks plugin uses emojis (📅 ⏳ 🛫 🔁); Dataview uses inline fields ([due:: 2026-01-31]).", "Le plugin Tasks utilise des emojis (📅 ⏳ 🛫 🔁) ; Dataview utilise des champs inline ([due:: 2026-01-31])."))
       .addDropdown(dropdown => dropdown.addOption("tasks", t("Tasks plugin (emojis)", "Plugin Tasks (emojis)")).addOption("dataview", t("Dataview (inline fields)", "Dataview (champs inline)")).setValue(this.plugin.settings.taskFormat)
@@ -1134,7 +1150,7 @@ class ReviewSettingTab extends PluginSettingTab {
     new Setting(el).setName(t("Add creation date by default", "Ajouter la date de création par défaut"))
       .addToggle(toggle => toggle.setValue(!!this.plugin.settings.taskAddCreated).onChange(async value => { this.plugin.settings.taskAddCreated = value; await save(); }));
 
-    el.createEl("h3", { text: t("Filter groups", "Groupes de filtres") });
+    new Setting(el).setName(t("Filter groups", "Groupes de filtres")).setHeading();
     el.createEl("p", { text: t("Groups are combined with OR. Rules within each group use AND or OR.", "Les groupes sont combinés avec OU. Les règles d’un groupe utilisent ET ou OU."), cls: "setting-item-description" });
     const groupsHost = el.createDiv({ cls: "daily-review-filter-groups" });
     const renderGroups = () => {
@@ -1190,17 +1206,17 @@ class ReviewSettingTab extends PluginSettingTab {
     };
     renderGroups();
 
-    el.createEl("h3", { text: t("Review header image", "Image d’en-tête de la revue") });
+    new Setting(el).setName(t("Review header image", "Image d’en-tête de la revue")).setHeading();
     new Setting(el).setName(t("Image source", "Source de l’image")).addDropdown(dropdown => dropdown.addOption("property", t("Frontmatter property", "Propriété frontmatter")).addOption("first-image", t("First image in note", "Première image de la note")).addOption("none", t("No image", "Aucune image")).setValue(this.plugin.settings.coverMode).onChange(async value => { this.plugin.settings.coverMode = value as ReviewSettings["coverMode"]; await save(); this.display(); }));
     if (this.plugin.settings.coverMode === "property") addSettingInput(el, t("Cover property", "Propriété de couverture"), this.plugin.settings.coverProperty, "cover", this.plugin.getVaultSuggestions("properties"), async value => { this.plugin.settings.coverProperty = value; await save(); });
 
-    el.createEl("h3", { text: t("Action buttons", "Boutons d’action") });
+    new Setting(el).setName(t("Action buttons", "Boutons d’action")).setHeading();
     const actionsHost = el.createDiv();
     const renderActions = () => {
       actionsHost.empty();
       this.plugin.settings.actions.forEach((action, index) => {
         const section = actionsHost.createDiv({ cls: "daily-review-action-setting" });
-        section.createEl("h4", { text: `${t("Action", "Action")} ${index + 1}` });
+        new Setting(section).setName(`${t("Action", "Action")} ${index + 1}`).setHeading();
         new Setting(section).setName(t("Button label", "Nom du bouton")).addText(text => text.setValue(action.label).onChange(async value => { action.label = value; await save(); }));
         new Setting(section).setName(t("Action type", "Action à effectuer")).addDropdown(dropdown => {
           const types: Array<[ActionType, string]> = [["delete", t("Delete (move to trash)", "Supprimer (mettre à la corbeille)")], ["move", t("Move to folder", "Déplacer vers un dossier")], ["add-property", t("Add / edit property", "Ajouter / modifier une propriété")], ["add-tag", t("Add tag", "Ajouter un tag")], ["skip", t("Snooze for X days", "Reporter de X jours")], ["open", t("Open in background", "Ouvrir en arrière-plan")], ["append-today", t("Append link to today's note", "Ajouter un lien dans la note du jour")], ["template", t("Apply template", "Appliquer un modèle")], ["daily-note", t("Add to a daily note (choose the date)", "Ajouter à une note quotidienne (choix de la date)")], ["note", t("Add to a specific note", "Ajouter à une note précise")], ["task", t("Convert to task", "Transformer en tâche")]];
