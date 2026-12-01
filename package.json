@@ -1,6 +1,6 @@
 {
   "name": "daily-note-review",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "node esbuild.config.mjs production",

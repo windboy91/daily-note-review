@@ -1,4 +1,4 @@
-import { App, getIconIds, getLanguage, Modal, moment, Notice, Plugin, PluginSettingTab, Setting, SuggestModal, TextComponent, TFile, TFolder, normalizePath, prepareFuzzySearch, setIcon } from "obsidian";
+import { App, getIconIds, getLanguage, Modal, moment, Notice, Plugin, PluginSettingTab, Setting, SettingDefinitionItem, SuggestModal, TextComponent, TFile, TFolder, normalizePath, prepareFuzzySearch, setIcon } from "obsidian";
 
 type ActionType = "delete" | "move" | "add-property" | "add-tag" | "skip" | "open" | "append-today" | "template" | "daily-note" | "note" | "task";
 type FilterField = "created-days" | "folder" | "tag" | "property";
@@ -1062,13 +1062,11 @@ class ReviewModal extends Modal {
 class ReviewSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: DailyNoteReviewPlugin) { super(app, plugin); }
 
-  getSettingDefinitions() {
-    return [{
-      name: this.plugin.t("Daily Note Review", "Revue quotidienne"),
-      desc: this.plugin.t("Configure daily reviews, filters, tasks and action buttons.", "Configurez les revues quotidiennes, les filtres, les tâches et les boutons d’action."),
-      aliases: ["daily limit", "daily notes", "tasks", "filters", "actions", "notes par jour", "notes quotidiennes", "tâches", "filtres", "actions"],
-      render: (setting: Setting) => this.renderSettings(setting.controlEl),
-    }];
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    // This tab has dynamic, nested controls (filter groups and action chains).
+    // Returning an empty definition list makes Obsidian use display(), which is
+    // the supported fallback for imperative settings tabs.
+    return [];
   }
 
   display() { this.renderSettings(this.containerEl); }
